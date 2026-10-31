@@ -1,19 +1,19 @@
 /** @type {import('tailwindcss').Config} */
+const c = (v) => `rgb(var(--${v}) / <alpha-value>)`
+
 module.exports = {
-  content: [
-    './pages/**/*.{js,ts,jsx,tsx,mdx}',
-    './components/**/*.{js,ts,jsx,tsx,mdx}',
-    './app/**/*.{js,ts,jsx,tsx,mdx}',
-  ],
+  content: ['./app/**/*.{js,jsx,mdx}'],
   theme: {
     extend: {
       fontFamily: {
-        display: ['Syne', 'sans-serif'],
-        body: ['DM Sans', 'sans-serif'],
+        display: ['var(--font-display)', 'sans-serif'],
+        body: ['var(--font-body)', 'sans-serif'],
+        mono: ['var(--font-mono)', 'monospace'],
       },
       colors: {
-        cyan: { accent: '#00e5ff' },
-        teal: { accent: '#00b4d8' },
+        bg: c('bg'), surface: c('surface'), fg: c('fg'), muted: c('muted'),
+        accent: c('accent'), 'accent-2': c('accent-2'),
+        line: 'rgb(var(--line))',
       },
     },
   },
