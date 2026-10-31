@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "portfolio", "runtimeExecutable": "/Users/user/.nvm/versions/node/v20.18.0/bin/node", "runtimeArgs": ["node_modules/next/dist/bin/next", "dev"], "port": 3000 }
+  ]
+}
