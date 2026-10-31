@@ -1,6 +1,6 @@
 'use client'
-import { motion, MotionConfig, useScroll, useSpring } from 'framer-motion'
-import { useEffect, useState } from 'react'
+import { motion, MotionConfig, AnimatePresence, useScroll, useSpring, useTransform, useMotionValue, useInView, animate } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
 
 // ─── Data (source: Muhammad_Saad_Resume.pdf) ────────────────────────────────
 const RESUME = '/Muhammad_Saad_Resume.pdf'
@@ -96,11 +96,12 @@ const tech = ['React Native', 'TypeScript', 'Expo', 'Fabric', 'TurboModules', 'H
 const tones = ['from-violet-500 to-indigo-500', 'from-cyan-400 to-teal-500', 'from-amber-400 to-orange-500', 'from-emerald-400 to-sky-500']
 
 // ─── Primitives ─────────────────────────────────────────────────────────────
+const ease = [0.22, 1, 0.36, 1]
 const reveal = {
   initial: { opacity: 0, y: 24 },
   whileInView: { opacity: 1, y: 0 },
   viewport: { once: true, margin: '-60px' },
-  transition: { duration: 0.6, ease: [0.22, 1, 0.36, 1] },
+  transition: { duration: 0.6, ease },
 }
 const delay = (d) => ({ ...reveal, transition: { ...reveal.transition, delay: d } })
 
@@ -124,8 +125,121 @@ const Monogram = ({ name, i, size = 'h-10 w-10 text-sm' }) => (
   </span>
 )
 
+// Pulls its child toward the cursor
+function Magnetic({ children }) {
+  const x = useSpring(useMotionValue(0), { stiffness: 200, damping: 15 })
+  const y = useSpring(useMotionValue(0), { stiffness: 200, damping: 15 })
+  const move = e => {
+    const r = e.currentTarget.getBoundingClientRect()
+    x.set((e.clientX - r.left - r.width / 2) * 0.3)
+    y.set((e.clientY - r.top - r.height / 2) * 0.3)
+  }
+  return (
+    <motion.span style={{ x, y }} onMouseMove={move} onMouseLeave={() => { x.set(0); y.set(0) }} className="inline-flex">
+      {children}
+    </motion.span>
+  )
+}
+
+function CountUp({ value }) {
+  const ref = useRef(null)
+  const inView = useInView(ref, { once: true })
+  const n = parseInt(value, 10)
+  const [shown, setShown] = useState(Number.isNaN(n) ? value : '0' + value.replace(/^\d+/, ''))
+  useEffect(() => {
+    if (!inView || Number.isNaN(n)) return
+    const c = animate(0, n, { duration: 1.4, ease, onUpdate: v => setShown(Math.round(v) + value.replace(/^\d+/, '')) })
+    return () => c.stop()
+  }, [inView, n, value])
+  return <span ref={ref}>{shown}</span>
+}
+
+function useClock() {
+  const [time, setTime] = useState('')
+  useEffect(() => {
+    const fmt = () => setTime(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Karachi', hour: 'numeric', minute: '2-digit' }).format(new Date()))
+    fmt()
+    const id = setInterval(fmt, 30000)
+    return () => clearInterval(id)
+  }, [])
+  return time
+}
+
+function useTheme() {
+  const [theme, setTheme] = useState('dark')
+  useEffect(() => setTheme(document.documentElement.dataset.theme || 'dark'), [])
+  const toggle = () => {
+    const next = theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('theme', next) } catch {}
+    setTheme(next)
+  }
+  return [theme, toggle]
+}
+
+// ─── Command menu (⌘K) ──────────────────────────────────────────────────────
+function CommandMenu({ open, setOpen, toggleTheme }) {
+  const [q, setQ] = useState('')
+  const [sel, setSel] = useState(0)
+  const go = id => () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
+  const items = [
+    ...nav.map(n => ({ group: 'Navigate', label: n, run: go(n.toLowerCase()) })),
+    { group: 'Actions', label: 'Copy email', run: () => navigator.clipboard?.writeText(EMAIL) },
+    { group: 'Actions', label: 'Download resume', run: () => { const a = document.createElement('a'); a.href = RESUME; a.download = ''; a.click() } },
+    { group: 'Actions', label: 'Toggle theme', run: toggleTheme },
+    ...links.slice(0, 2).map(l => ({ group: 'Links', label: `Open ${l.label}`, run: () => window.open(l.url, '_blank', 'noopener') })),
+  ]
+  const list = items.filter(i => i.label.toLowerCase().includes(q.toLowerCase()))
+
+  useEffect(() => {
+    const onKey = e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen(o => !o) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [setOpen])
+  useEffect(() => { setSel(0) }, [q])
+  useEffect(() => { if (!open) setQ('') }, [open])
+
+  const run = item => { setOpen(false); item?.run() }
+  const onKeyDown = e => {
+    if (e.key === 'Escape') setOpen(false)
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setSel(s => Math.min(s + 1, list.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(s => Math.max(s - 1, 0)) }
+    else if (e.key === 'Enter') run(list[sel])
+  }
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setOpen(false)}
+          className="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 px-4 pt-[18vh] backdrop-blur-sm">
+          <motion.div role="dialog" aria-modal="true" aria-label="Command menu" onClick={e => e.stopPropagation()}
+            initial={{ opacity: 0, scale: 0.96, y: -8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.18 }} className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
+            <input autoFocus value={q} onChange={e => setQ(e.target.value)} onKeyDown={onKeyDown} placeholder="Type a command or search…"
+              className="w-full border-b border-line bg-transparent px-5 py-4 text-sm outline-none placeholder:text-muted" />
+            <ul className="max-h-80 overflow-y-auto p-2">
+              {list.length === 0 && <li className="px-3 py-6 text-center text-sm text-muted">No results</li>}
+              {list.map((item, i) => (
+                <li key={item.label}>
+                  {(i === 0 || list[i - 1].group !== item.group) && <p className="px-3 pb-1 pt-3 font-mono text-[10px] uppercase tracking-widest text-muted">{item.group}</p>}
+                  <button onMouseEnter={() => setSel(i)} onClick={() => run(item)}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm ${sel === i ? 'bg-fg/[0.07]' : ''}`}>
+                    {item.label}{sel === i && <span className="kbd">↵</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+}
+
 // ─── Sections ───────────────────────────────────────────────────────────────
-function NavBar() {
+function NavBar({ openMenu, theme, toggleTheme }) {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState('')
@@ -148,24 +262,32 @@ function NavBar() {
       <motion.div style={{ scaleX: progress }} className="absolute inset-x-0 bottom-0 h-px origin-left bg-gradient-to-r from-accent to-accent-2" />
       <nav className="container-x flex h-16 items-center justify-between">
         <a href="#top" className="font-display text-lg font-semibold">ms<span className="text-accent">.</span></a>
-        <div className="hidden items-center gap-1 rounded-full border border-line bg-surface/60 p-1 md:flex">
+        <div className="hidden items-center gap-1 rounded-full border border-line bg-surface/60 p-1 lg:flex">
           {nav.map(n => {
             const id = n.toLowerCase()
             return (
               <a key={n} href={`#${id}`} className={`relative rounded-full px-4 py-1.5 text-sm transition ${active === id ? 'text-fg' : 'text-muted hover:text-fg'}`}>
-                {active === id && <motion.span layoutId="pill" className="absolute inset-0 rounded-full bg-white/[0.08]" />}
+                {active === id && <motion.span layoutId="pill" className="absolute inset-0 rounded-full bg-fg/[0.08]" />}
                 <span className="relative">{n}</span>
               </a>
             )
           })}
         </div>
-        <a href={RESUME} download className="btn-solid !py-2 hidden md:inline-flex">Resume ↓</a>
-        <button className="md:hidden text-sm text-muted" aria-expanded={open} aria-label="Toggle menu" onClick={() => setOpen(!open)}>
-          {open ? 'Close' : 'Menu'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={openMenu} aria-label="Open command menu" className="btn-ghost !gap-3 !px-3 !py-1.5 text-muted">
+            <span className="hidden sm:inline">Search</span><span className="kbd">⌘K</span>
+          </button>
+          <button onClick={toggleTheme} aria-label="Toggle theme" className="btn-ghost !p-2 text-muted">
+            <span className="block h-4 w-4 text-center leading-4">{theme === 'dark' ? '☀' : '☾'}</span>
+          </button>
+          <a href={RESUME} download className="btn-solid !py-2 hidden lg:inline-flex">Resume ↓</a>
+          <button className="lg:hidden text-sm text-muted pl-2" aria-expanded={open} aria-label="Toggle menu" onClick={() => setOpen(!open)}>
+            {open ? 'Close' : 'Menu'}
+          </button>
+        </div>
       </nav>
       {open && (
-        <div className="container-x flex flex-col gap-4 pb-6 md:hidden">
+        <div className="container-x flex flex-col gap-4 pb-6 lg:hidden">
           {nav.map(n => <a key={n} href={`#${n.toLowerCase()}`} onClick={() => setOpen(false)} className="text-muted">{n}</a>)}
           <a href={RESUME} download className="btn-solid w-fit">Resume ↓</a>
         </div>
@@ -178,19 +300,20 @@ function Phone() {
   return (
     <div className="relative mx-auto w-[270px]">
       <div className="rounded-[44px] border border-white/10 bg-[#14161f] p-2.5 shadow-[0_40px_120px_-20px_rgb(var(--accent)/0.45)]">
-        <div className="h-[540px] overflow-hidden rounded-[36px] bg-bg p-5">
+        <div className="h-[540px] overflow-hidden rounded-[36px] bg-[#090a0f] p-5 text-[#eceef5]">
           <div className="mx-auto mb-6 h-6 w-24 rounded-full bg-black" />
-          <p className="font-mono text-[10px] uppercase tracking-widest text-muted">Live on stores</p>
+          <p className="font-mono text-[10px] uppercase tracking-widest text-[#949baf]">Live on stores</p>
           <p className="mb-5 font-display text-xl font-semibold">My apps</p>
           <div className="space-y-3">
             {apps.map((a, i) => (
-              <div key={a.name} className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3">
+              <motion.div key={a.name} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.6 + i * 0.12, ease }}
+                className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#11131b] p-3">
                 <Monogram name={a.name} i={i} />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{a.name}</p>
-                  <p className="truncate text-[11px] text-muted">{a.stores.map(s => s[0]).join(' · ')}</p>
+                  <p className="truncate text-[11px] text-[#949baf]">{a.stores.map(s => s[0]).join(' · ')}</p>
                 </div>
-              </div>
+              </motion.div>
             ))}
           </div>
         </div>
@@ -209,39 +332,56 @@ function Phone() {
   )
 }
 
+// Word-by-word blur-in
+const Words = ({ text, className = '', start = 0 }) => text.split(' ').map((w, i) => (
+  <motion.span key={i} className={`inline-block ${className}`}
+    initial={{ opacity: 0, y: '0.35em', filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+    transition={{ duration: 0.8, delay: start + i * 0.07, ease }}>
+    {w}&nbsp;
+  </motion.span>
+))
+
 function Hero() {
+  const time = useClock()
+  const { scrollY } = useScroll()
+  const phoneY = useTransform(scrollY, [0, 600], [0, -80])
   return (
     <section id="top" className="relative overflow-hidden pt-32 pb-16 sm:pt-40">
       <div aria-hidden className="grid-fade pointer-events-none absolute inset-0" />
       <div aria-hidden className="pointer-events-none absolute -top-40 left-1/3 h-[520px] w-[820px] max-w-[160vw] -translate-x-1/2 rounded-full bg-accent/20 blur-[120px]" />
       <div className="container-x relative grid items-center gap-16 lg:grid-cols-[1.25fr_1fr]">
-        <motion.div {...reveal}>
-          <span className="chip inline-flex items-center gap-2">
+        <div>
+          <motion.span {...reveal} className="chip inline-flex items-center gap-2">
             <span className="h-2 w-2 animate-pulse rounded-full bg-accent-2" /> Open to remote & contract work
-          </span>
+          </motion.span>
           <h1 className="mt-6 font-display text-5xl font-semibold leading-[1.05] tracking-tight sm:text-6xl xl:text-7xl">
-            Muhammad Saad<br /><span className="gradient-text">builds mobile apps that ship.</span>
+            <Words text="Muhammad Saad" /><br />
+            <Words text="builds mobile apps that ship." className="gradient-text pb-1" start={0.15} />
           </h1>
-          <p className="mt-6 max-w-xl text-lg text-muted">
+          <motion.p {...delay(0.6)} className="mt-6 max-w-xl text-lg text-muted">
             Senior React Native Developer with 5+ years taking iOS & Android apps from architecture to the App Store and Google Play:
             New Architecture, native Swift/Kotlin modules, Firebase real-time services and automated EAS/Fastlane releases.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <a href="#work" className="btn-solid">View shipped apps →</a>
-            <a href={RESUME} download className="btn-ghost">Download resume</a>
-          </div>
-          <div className="mt-8 flex gap-5 text-sm text-muted">
+          </motion.p>
+          <motion.div {...delay(0.75)} className="mt-8 flex flex-wrap gap-3">
+            <Magnetic><a href="#work" className="btn-solid">View shipped apps →</a></Magnetic>
+            <Magnetic><a href={RESUME} download className="btn-ghost">Download resume</a></Magnetic>
+          </motion.div>
+          <motion.div {...delay(0.9)} className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted">
             {links.slice(0, 2).map(l => <a key={l.label} href={l.url} target="_blank" rel="noopener noreferrer" className="hover:text-fg">{l.label} ↗</a>)}
-            <span>Karachi, PK · UTC+5</span>
-          </div>
+            <span>Karachi{time && ` · ${time}`}</span>
+          </motion.div>
+        </div>
+        <motion.div style={{ y: phoneY }} className="hidden sm:block">
+          <motion.div initial={{ opacity: 0, y: 40, rotate: 4 }} animate={{ opacity: 1, y: 0, rotate: 0 }} transition={{ duration: 1, delay: 0.3, ease }}>
+            <Phone />
+          </motion.div>
         </motion.div>
-        <motion.div {...delay(0.2)} className="hidden sm:block"><Phone /></motion.div>
       </div>
       <motion.dl {...delay(0.3)} className="container-x relative mt-16">
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line lg:grid-cols-4">
           {stats.map(s => (
             <div key={s.label} className="bg-bg p-6">
-              <dd className="font-display text-3xl font-semibold">{s.value}</dd>
+              <dd className="font-display text-3xl font-semibold"><CountUp value={s.value} /></dd>
               <dt className="mt-1 text-sm text-muted">{s.label}</dt>
             </div>
           ))}
@@ -330,23 +470,54 @@ function Experience() {
   )
 }
 
+const StoreLinks = ({ stores }) => (
+  <div className="flex flex-wrap gap-2">
+    {stores.map(([label, url]) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="btn-ghost !px-4 !py-1.5 !text-xs">{label} ↗</a>)}
+  </div>
+)
+
 function Work() {
+  const [lead, ...rest] = apps
   return (
     <Section id="work" eyebrow="Selected work" title="Apps live in the stores" intro="Production apps I built, released and still support.">
-      <div className="grid gap-4 md:grid-cols-2">
-        {apps.map((a, i) => (
-          <motion.article key={a.name} {...delay((i % 2) * 0.08)} className="card group flex flex-col">
-            <div className={`relative h-28 bg-gradient-to-br ${tones[i]} opacity-20 transition group-hover:opacity-30`} />
-            <div className="-mt-10 flex flex-1 flex-col p-6 pt-0">
-              <Monogram name={a.name} i={i} size="h-16 w-16 text-xl ring-4 ring-bg" />
-              <p className="mt-4 font-mono text-xs text-muted">{a.category}</p>
-              <h3 className="mt-1 font-display text-2xl font-semibold">{a.name}</h3>
-              <p className="mt-3 flex-1 text-sm text-muted">{a.desc}</p>
-              <div className="mt-5 flex flex-wrap gap-2">{a.tags.map(t => <span key={t} className="chip">{t}</span>)}</div>
-              <div className="mt-5 flex flex-wrap gap-2">
-                {a.stores.map(([label, url]) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="btn-ghost !px-4 !py-1.5 !text-xs">{label} ↗</a>)}
+      <motion.article {...reveal} className="card group mb-4 grid overflow-hidden md:grid-cols-[1fr_0.8fr]">
+        <div className="flex flex-col p-7 sm:p-9">
+          <div className="flex items-center gap-3">
+            <Monogram name={lead.name} i={0} size="h-12 w-12 text-lg" />
+            <span className="chip !text-accent-2">Featured · Lead developer</span>
+          </div>
+          <p className="mt-6 font-mono text-xs text-muted">{lead.category}</p>
+          <h3 className="mt-1 font-display text-3xl font-semibold sm:text-4xl">{lead.name}</h3>
+          <p className="mt-4 text-muted">{lead.desc}</p>
+          <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-line pt-6 text-sm">
+            <div><dt className="text-muted">Role</dt><dd className="mt-1">Architecture → release</dd></div>
+            <div><dt className="text-muted">Platforms</dt><dd className="mt-1">iOS + Android</dd></div>
+          </dl>
+          <div className="mt-6 flex flex-wrap gap-2">{lead.tags.map(t => <span key={t} className="chip">{t}</span>)}</div>
+          <div className="mt-6"><StoreLinks stores={lead.stores} /></div>
+        </div>
+        <div className={`relative hidden min-h-[320px] items-end justify-center overflow-hidden bg-gradient-to-br ${tones[0]} md:flex`}>
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(255,255,255,0.35),transparent_60%)]" />
+          <div className="relative w-52 translate-y-10 rounded-t-[32px] border border-white/20 bg-black/40 p-4 backdrop-blur transition-transform duration-500 group-hover:translate-y-4">
+            <div className="mx-auto mb-5 h-4 w-16 rounded-full bg-black/60" />
+            {['Daily check-in', 'Your map', 'Reminders'].map((t, i) => (
+              <div key={t} className="mb-2.5 rounded-xl bg-white/10 p-3 text-xs text-white">
+                <div className="mb-2 h-1.5 rounded-full bg-white/20"><div className="h-full rounded-full bg-white/70" style={{ width: `${80 - i * 20}%` }} /></div>
+                {t}
               </div>
-            </div>
+            ))}
+          </div>
+        </div>
+      </motion.article>
+      <div className="grid gap-4 md:grid-cols-3">
+        {rest.map((a, i) => (
+          <motion.article key={a.name} {...delay(i * 0.08)} className="card flex flex-col p-6">
+            <Monogram name={a.name} i={i + 1} size="h-12 w-12 text-lg" />
+            <p className="mt-5 font-mono text-xs text-muted">{a.category}</p>
+            <h3 className="mt-1 font-display text-xl font-semibold">{a.name}</h3>
+            <p className="mt-3 flex-1 text-sm text-muted">{a.desc}</p>
+            <div className="mt-5 flex flex-wrap gap-2">{a.tags.map(t => <span key={t} className="chip">{t}</span>)}</div>
+            <div className="mt-5"><StoreLinks stores={a.stores} /></div>
           </motion.article>
         ))}
       </div>
@@ -360,7 +531,7 @@ function Process() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {steps.map(([t, d], i) => (
           <motion.div key={t} {...delay(i * 0.06)} className="card p-6">
-            <span className="font-display text-4xl font-semibold text-white/10">0{i + 1}</span>
+            <span className="font-display text-4xl font-semibold text-fg/10">0{i + 1}</span>
             <h3 className="mt-4 font-display text-lg font-semibold">{t}</h3>
             <p className="mt-2 text-sm text-muted">{d}</p>
           </motion.div>
@@ -391,23 +562,23 @@ function Contact() {
   const rows = [['Email', EMAIL, `mailto:${EMAIL}`], ['Phone / WhatsApp', '+92 311 1289591', 'https://wa.me/923111289591'], ...links.slice(0, 2).map(l => [l.label, l.url.replace(/^https:\/\/(www\.)?/, ''), l.url])]
   return (
     <section id="contact" className="container-x py-20 sm:py-28">
-      <motion.div {...reveal} className="card grid gap-10 p-8 sm:p-12 lg:grid-cols-2 lg:p-16">
+      <motion.div {...reveal} className="card grid grid-cols-1 gap-10 p-6 sm:p-12 lg:grid-cols-2 lg:p-16">
         <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-20 h-72 w-[600px] max-w-[150vw] rounded-full bg-accent/15 blur-[100px]" />
         <div className="relative">
           <p className="eyebrow">Contact</p>
           <h2 className="h2">Have an app to ship?<br /><span className="gradient-text">Let's talk.</span></h2>
           <p className="mt-4 max-w-md text-muted">Available for remote roles, contracts and consulting. Based in Karachi, working across time zones.</p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <a href={`mailto:${EMAIL}`} className="btn-solid">Email me →</a>
+            <Magnetic><a href={`mailto:${EMAIL}`} className="btn-solid">Email me →</a></Magnetic>
             <button onClick={copy} className="btn-ghost">{copied ? 'Copied ✓' : 'Copy email'}</button>
           </div>
         </div>
-        <ul className="relative divide-y divide-line self-center">
+        <ul className="relative min-w-0 divide-y divide-line self-center">
           {rows.map(([k, v, href]) => (
             <li key={k}>
-              <a href={href} target="_blank" rel="noopener noreferrer" className="group flex items-center justify-between gap-4 py-4">
+              <a href={href} target="_blank" rel="noopener noreferrer" className="group flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <span className="text-sm text-muted">{k}</span>
-                <span className="truncate text-right text-sm transition group-hover:text-accent">{v} ↗</span>
+                <span className="truncate text-sm transition sm:text-right group-hover:translate-x-[-4px] group-hover:text-accent">{v} ↗</span>
               </a>
             </li>
           ))}
@@ -418,15 +589,28 @@ function Contact() {
 }
 
 function Footer() {
+  const time = useClock()
   return (
-    <footer className="container-x flex flex-col items-center justify-between gap-4 border-t border-line py-8 text-sm text-muted sm:flex-row">
-      <p>© {new Date().getFullYear()} Muhammad Saad · Senior React Native Developer</p>
-      <div className="flex gap-5">{links.map(l => <a key={l.label} href={l.url} target="_blank" rel="noopener noreferrer" className="hover:text-fg">{l.label}</a>)}</div>
+    <footer className="relative overflow-hidden border-t border-line">
+      <div className="container-x flex flex-col items-center justify-between gap-4 py-8 text-sm text-muted sm:flex-row">
+        <p>© {new Date().getFullYear()} Muhammad Saad{time && ` · ${time} in Karachi`}</p>
+        <div className="flex gap-5">
+          {links.map(l => <a key={l.label} href={l.url} target="_blank" rel="noopener noreferrer" className="hover:text-fg">{l.label}</a>)}
+          <a href="#top" className="hover:text-fg">Top ↑</a>
+        </div>
+      </div>
+      <motion.p aria-hidden initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }} transition={{ duration: 1, ease }}
+        className="outline-text select-none whitespace-nowrap pb-4 text-center font-display text-[12.5vw] font-bold leading-[0.8] tracking-tighter">
+        Muhammad Saad
+      </motion.p>
     </footer>
   )
 }
 
 export default function Home() {
+  const [menu, setMenu] = useState(false)
+  const [theme, toggleTheme] = useTheme()
+
   // feeds the .card cursor spotlight in globals.css
   useEffect(() => {
     const move = e => {
@@ -442,7 +626,8 @@ export default function Home() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <NavBar />
+      <NavBar openMenu={() => setMenu(true)} theme={theme} toggleTheme={toggleTheme} />
+      <CommandMenu open={menu} setOpen={setMenu} toggleTheme={toggleTheme} />
       <main>
         <Hero />
         <Marquee />
